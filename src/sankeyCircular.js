@@ -7,31 +7,6 @@ import constant from "./constant";
 import {linkHorizontal} from "d3-shape";
 import findCircuits from "elementary-circuits-directed-graph";
 
-  // sort links' breadth (ie top to bottom in a column), based on their source nodes' breadths
-  function ascendingSourceBreadth (a, b) {
-    return ascendingBreadth(a.source, b.source) || a.index - b.index
-  }
-
-  // sort links' breadth (ie top to bottom in a column), based on their target nodes' breadths
-  function ascendingTargetBreadth (a, b) {
-    return ascendingBreadth(a.target, b.target) || a.index - b.index
-  }
-
-  // sort nodes' breadth (ie top to bottom in a column)
-  // if both nodes have circular links, or both don't have circular links, then sort by the top (y0) of the node
-  // else push nodes that have top circular links to the top, and nodes that have bottom circular links to the bottom
-  function ascendingBreadth (a, b) {
-    if (a.partOfCycle === b.partOfCycle) {
-      return a.y0 - b.y0
-    } else {
-      if (a.circularLinkType === 'top' || b.circularLinkType === 'bottom') {
-        return -1
-      } else {
-        return 1
-      }
-    }
-  }
-
   // return the value of a node or link
   function value (d) {
     return d.value
@@ -101,7 +76,8 @@ import findCircuits from "elementary-circuits-directed-graph";
       iterations = 32,
       circularLinkGap = 2,
       paddingRatio,
-      sortNodes = null
+      sortNodes = null,
+      nodeSort = null;
 
     function sankeyCircular () {
       var graph = {
@@ -150,7 +126,10 @@ import findCircuits from "elementary-circuits-directed-graph";
 
       }
 
-      // 8.1  Adjust node and link positions back to fill height of chart area if compressed
+      // 8.1  Fix nodes overlapping after sortNodes
+      resolveNodesOverlap(graph, y0, py)
+
+      // 8.2  Adjust node and link positions back to fill height of chart area if compressed
       fillHeight(graph, y0, y1)
 
       // 9. Calculate visually appealling path for the circular paths, and create the "d" string
@@ -158,6 +137,32 @@ import findCircuits from "elementary-circuits-directed-graph";
 
       return graph
     } // end of sankeyCircular function
+
+    // sort links' breadth (ie top to bottom in a column), based on their source nodes' breadths
+    function ascendingSourceBreadth (a, b) {
+      return ascendingBreadth(a.source, b.source) || a.index - b.index
+    }
+
+    // sort links' breadth (ie top to bottom in a column), based on their target nodes' breadths
+    function ascendingTargetBreadth (a, b) {
+      return ascendingBreadth(a.target, b.target) || a.index - b.index
+    }
+
+    // sort nodes' breadth (ie top to bottom in a column)
+    // if both nodes have circular links, or both don't have circular links, then sort by the top (y0) of the node
+    // else push nodes that have top circular links to the top, and nodes that have bottom circular links to the bottom
+    function ascendingBreadth (a, b) {
+      if (a.partOfCycle === b.partOfCycle) {
+        if (nodeSort) return nodeSort(a, b) || a.y0 - b.y0;
+        return a.y0 - b.y0
+      } else {
+        if (a.circularLinkType === 'top' || b.circularLinkType === 'bottom') {
+          return -1
+        } else {
+          return 1
+        }
+      }
+    }
 
 
     // Set the sankeyCircular parameters
@@ -223,6 +228,10 @@ import findCircuits from "elementary-circuits-directed-graph";
     sankeyCircular.sortNodes = function (_) {
       return arguments.length ? ((sortNodes = _), sankeyCircular) : sortNodes
     }
+
+    sankeyCircular.nodeSort = function(_) {
+      return arguments.length ? (nodeSort = _, sankeyCircular) : nodeSort;
+    };
 
     sankeyCircular.update = function(graph) {
       // 5.  Calculate the nodes' depth based on the incoming and outgoing links
@@ -433,7 +442,7 @@ import findCircuits from "elementary-circuits-directed-graph";
 
       // assign column numbers, and get max value
       graph.nodes.forEach(function (node) {
-        node.column = Math.floor(align.call(null, node, x))
+        node.column = sortNodes !== null ? node[sortNodes] : Math.floor(align.call(null, node, x))
       })
 
 
@@ -530,33 +539,17 @@ import findCircuits from "elementary-circuits-directed-graph";
 
       // For each node in each column, check the node's vertical position in relation to its targets and sources vertical position
       // and shift up/down to be closer to the vertical middle of those targets and sources
-      function relaxLeftAndRight (alpha, id) {
-        var columnsLength = columns.length
-
+      function relaxLeftAndRight (alpha) {
         columns.forEach(function (nodes) {
-          var n = nodes.length
-          var depth = nodes[0].depth
-
           nodes.forEach(function (node) {
             // check the node is not an orphan
             var nodeHeight
             if (node.sourceLinks.length || node.targetLinks.length) {
-              if (node.partOfCycle && numberOfNonSelfLinkingCycles(node, id) > 0) {
-
-                /* empty */
-              } else if (depth == 0 && n == 1) {
                 nodeHeight = node.y1 - node.y0
-
                 node.y0 = y1 / 2 - nodeHeight / 2
                 node.y1 = y1 / 2 + nodeHeight / 2
-              } else if (depth == columnsLength - 1 && n == 1) {
-                nodeHeight = node.y1 - node.y0
-
-                node.y0 = y1 / 2 - nodeHeight / 2
-                node.y1 = y1 / 2 + nodeHeight / 2
-              } else {
                 var avg = 0
-
+      
                 var avgTargetY = mean(
                   node.sourceLinks,
                   linkTargetCenter
@@ -565,19 +558,16 @@ import findCircuits from "elementary-circuits-directed-graph";
                   node.targetLinks,
                   linkSourceCenter
                 )
-
                 if (avgTargetY && avgSourceY) {
                   avg = (avgTargetY + avgSourceY) / 2
                 } else {
                   avg = avgTargetY || avgSourceY
                 }
-
                 var dy = (avg - nodeCenter(node)) * alpha
                 // positive if it node needs to move down
                 node.y0 += dy
                 node.y1 += dy
               }
-            }
           })
         })
       }
@@ -872,7 +862,7 @@ import findCircuits from "elementary-circuits-directed-graph";
   }
 
   // calculate the optimum path for a link to reduce overlaps
-  function addCircularPathData (graph, circularLinkGap, y1, id) {
+ export function addCircularPathData (graph, circularLinkGap, y1, id) {
     //var baseRadius = 10
     var buffer = 5
     //var verticalMargin = 25
@@ -1670,4 +1660,38 @@ import findCircuits from "elementary-circuits-directed-graph";
       })
     }
 
+  }
+
+  function resolveNodesOverlap(graph, y0, py){
+    var columns = nest()
+      .key(function (d) {
+        return d.column
+      })
+      .sortKeys(ascending)
+      .entries(graph.nodes)
+      .map(function (d) {
+        return d.values
+      })
+
+      columns.forEach(function (nodes) {
+        var node, dy, y = y0, n = nodes.length, i
+        // Push any overlapping nodes down.
+        nodes.sort(ascendingBreadth)
+
+        for (i = 0; i < n; ++i) {
+          node = nodes[i]
+          dy = y - node.y0
+
+          if (dy > 0) {
+            node.y0 += dy
+            node.y1 += dy
+            node.targetLinks.forEach(function (l) {
+              l.y1 = l.y1 + dy
+            })
+            node.sourceLinks.forEach(function (l) {
+              l.y0 = l.y0 + dy
+            })
+          }
+          y = node.y1 + py
+        }})
   }
