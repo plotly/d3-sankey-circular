@@ -163,7 +163,7 @@ function sankeyCircular () {
     }
 
     // 8.1  Fix nodes overlapping after sortNodes
-    resolveNodesOverlap(graph, y0, py);
+    resolveNodesOverlap(graph, y0, py, ascendingBreadth);
 
     // 8.2  Adjust node and link positions back to fill height of chart area if compressed
     fillHeight(graph, y0, y1);
@@ -1495,8 +1495,7 @@ function fillHeight(graph, y0, y1) {
   }
 }
 
-
-function resolveNodesOverlap(graph, y0, py) {
+function resolveNodesOverlap(graph, y0, py, ascendingBreadth) {
   var columns = nest().key(function (d) {
     return d.column;
   }).sortKeys(ascending).entries(graph.nodes).map(function (d) {
@@ -1532,4 +1531,3 @@ function resolveNodesOverlap(graph, y0, py) {
 }
 
 export { sankeyCircular, addCircularPathData, center as sankeyCenter, left as sankeyLeft, right as sankeyRight, justify as sankeyJustify };
-
